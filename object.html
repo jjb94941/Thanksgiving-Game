@@ -40,7 +40,7 @@ ul.plist li{padding:8px 0;border-bottom:1px solid #eee;font-size:16px;word-wrap:
 <script src="config.js"></script>
 <script>
 // Game logic runs on the server (Supabase function "object-game"). The object is never sent to this page.
-const APP_VERSION = "2.4.2";
+const APP_VERSION = "2.5.0";
 const APP_BUILD = "2026-11-26";
 document.getElementById("version").textContent = "Guess the Object v" + APP_VERSION + " · build " + APP_BUILD;
 
@@ -182,11 +182,8 @@ function renderPlay(s){
     ? `<div class="card"><p class="tag">Game log</p><ul class="plist">${s.log.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>`
     : "";
 
-  // Each player's own questions and answers only.
-  const mineBlock = me && G.mine.length
-    ? `<div class="card"><p class="tag">Your questions</p><ul class="plist">${G.mine.map(m =>
-        `<li>Round ${m.round}: "${esc(m.question)}" → <strong>${m.answer === "yes" ? "Yes" : "No"}</strong></li>`).join("")}</ul></div>`
-    : "";
+  // This player's own questions, answers and guesses, round by round.
+  const mineBlock = myHistoryBlock(s);
 
   const player = s.players.find(p => p.id === me);
   let card = "";
@@ -233,6 +230,21 @@ function renderOver(s){
     <p class="big">The object was: ${esc(s.reveal || "?")}</p></div>${log}${allBlock(s)}`;
 }
 
+// Shows only this player's history: each round's question and answer, and their own guess (if any).
+function myHistoryBlock(s){
+  const myGuesses = s.guesses.filter(g => g.pid === me);
+  const rounds = [...new Set([...G.mine.map(m => m.round), ...myGuesses.map(g => g.round)])].sort((a, b) => a - b);
+  if (!me || !rounds.length) return "";
+  const items = rounds.map(r => {
+    const qs = G.mine.filter(m => m.round === r).map(m =>
+      `<li>"${esc(m.question)}" → <strong>${m.answer === "yes" ? "Yes" : "No"}</strong></li>`).join("");
+    const g = myGuesses.find(x => x.round === r);
+    const guessLine = g ? `Your guess: "${esc(g.text)}"` : "No guess this round";
+    return `<li><p class="tag">Round ${r}</p><ul class="plist">${qs}</ul><p class="muted">${guessLine}</p></li>`;
+  }).join("");
+  return `<div class="card"><p class="tag">Your history</p><ul class="plist">${items}</ul></div>`;
+}
+
 // Once the object is identified, every question and answer is shown to everyone.
 function allBlock(s){
   const list = s.all || [];
@@ -242,6 +254,20 @@ function allBlock(s){
 }
 
 /* ---------- actions ---------- */
+
+// Pressing Enter in the question or guess box submits it, the same as tapping the button.
+document.addEventListener("keydown", async e => {
+  if (e.key !== "Enter") return;
+  const act = e.target.id === "qText" ? "ask" : (e.target.id === "gText" ? "guess" : null);
+  if (!act) return;
+  e.preventDefault();
+  try {
+    await handle(act);
+  } catch (err){
+    say(err.message);
+  }
+  await refresh();
+});
 
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]");
