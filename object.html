@@ -40,7 +40,7 @@ ul.plist li{padding:8px 0;border-bottom:1px solid #eee;font-size:16px;word-wrap:
 <script src="config.js"></script>
 <script>
 // Game logic runs on the server (Supabase function "object-game"). The object is never sent to this page.
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.6.0";
 const APP_BUILD = "2026-11-28";
 document.getElementById("version").textContent = "Guess the Object v" + APP_VERSION + " · build " + APP_BUILD;
 
@@ -49,6 +49,7 @@ const API = FFG_CONFIG.SUPABASE_URL + "/functions/v1/object-game";
 let G = null;     // { code, state, mine }
 let me = null;    // this phone's player id, e.g. "p2"
 let token = null; // secret proving this phone holds that player's name; never shown to other phones
+let guessOpen = false; // true after the player taps "Guess the object" and before they submit or go back
 let lastHtml = "";
 let pollTimer = null;
 
@@ -196,11 +197,17 @@ function renderPlay(s){
       <input id="qText" data-keep autocomplete="off" maxlength="200">
       <button data-act="ask">Ask</button>`;
   } else if (!s.responded.includes(me)){
-    card = `<p class="big">Guess the object</p>
-      <p class="muted center">Guess now, or go to the next question. The round ends when everyone has finished.</p>
-      <label for="gText">Your guess</label>
-      <input id="gText" data-keep autocomplete="off" maxlength="100">
-      <div class="row"><button data-act="guess">Submit guess</button><button class="secondary" data-act="pass">Next question</button></div>`;
+    if (!guessOpen){
+      card = `<p class="big">Your turn</p>
+        <p class="muted center">Do you want to guess the object, or move on to the next question? The round ends when everyone has finished.</p>
+        <button data-act="open-guess">Guess the object</button>
+        <button class="secondary" data-act="pass">Next question</button>`;
+    } else {
+      card = `<p class="big">Guess the object</p>
+        <label for="gText">Your guess</label>
+        <input id="gText" data-keep autocomplete="off" maxlength="100" autofocus>
+        <div class="row"><button data-act="guess">Submit guess</button><button class="secondary" data-act="cancel-guess">Back</button></div>`;
+    }
   } else {
     card = `<p class="muted center">Your choice is in. Waiting for others to finish (${respondedNow} of ${n}).</p>`;
   }
@@ -314,15 +321,25 @@ async function handle(act, b){
       say(d.answer === "yes" ? "Answer: Yes" : "Answer: No");
       return;
     }
+    case "open-guess": {
+      guessOpen = true;
+      return;
+    }
+    case "cancel-guess": {
+      guessOpen = false;
+      return;
+    }
     case "guess": {
       const text = $("gText").value.trim();
       if (!text) return say("Type a guess, or tap Pass.");
       await call("guess", { code: G.code, pid: me, token, text });
+      guessOpen = false;
       say("Guess recorded. Results show when everyone has finished.");
       return;
     }
     case "pass": {
       await call("pass", { code: G.code, pid: me, token });
+      guessOpen = false;
       return;
     }
     case "leave": {
