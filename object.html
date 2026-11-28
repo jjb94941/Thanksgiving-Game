@@ -40,7 +40,7 @@ ul.plist li{padding:8px 0;border-bottom:1px solid #eee;font-size:16px;word-wrap:
 <script src="config.js"></script>
 <script>
 // Game logic runs on the server (Supabase function "object-game"). The object is never sent to this page.
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.7.0";
 const APP_BUILD = "2026-11-28";
 document.getElementById("version").textContent = "Guess the Object v" + APP_VERSION + " · build " + APP_BUILD;
 
@@ -50,6 +50,8 @@ let G = null;     // { code, state, mine }
 let me = null;    // this phone's player id, e.g. "p2"
 let token = null; // secret proving this phone holds that player's name; never shown to other phones
 let guessOpen = false; // true after the player taps "Guess the object" and before they submit or go back
+let myReveal = null;   // the object, shown only to a player who gave up
+let pendingRender = false; // a redraw that was held back while someone was typing
 let lastHtml = "";
 let pollTimer = null;
 
@@ -90,6 +92,7 @@ async function openGame(code){
   const id = ident(G.code);
   me = id.me || null;
   token = id.token || null;
+  myReveal = id.reveal || null;
   try {
     const d = await call("state", { code: G.code, pid: me, token });
     G.state = d.state;
@@ -109,6 +112,13 @@ async function openGame(code){
 /* ---------- rendering ---------- */
 
 function render(){
+  // Don't redraw while someone is typing, or the keyboard closes. The redraw happens once they leave the box.
+  const a = document.activeElement;
+  if (a && (a.id === "qText" || a.id === "gText") && G && G.state){
+    pendingRender = true;
+    return;
+  }
+  pendingRender = false;
   const html = G && G.state ? renderGame() : (G ? renderWaiting() : renderHome());
   if (html === lastHtml) return;
   // Keep typed text when the page redraws because the game changed.
@@ -188,7 +198,11 @@ function renderPlay(s){
 
   const player = s.players.find(p => p.id === me);
   let card = "";
-  if (!player || !player.claimed){
+  if (player && player.left){
+    card = `<p class="big">You gave up</p>
+      ${myReveal ? `<p class="big">The object was: ${esc(myReveal)}</p>` : ""}
+      <p class="muted center">The others are still playing.</p>`;
+  } else if (!player || !player.claimed){
     card = `<p class="muted center">You are watching this game.</p>`;
   } else if (!s.asked.includes(me)){
     card = `<p class="big">Ask your question</p>
@@ -224,8 +238,10 @@ function renderPlay(s){
     return `<span class="chip">${esc(p.name)}: ${a}${g}</span>`;
   }).join("");
 
+  const giveUp = player && player.claimed && !player.left
+    ? `<button class="ghost" data-act="giveup">Give up and see the object</button>` : "";
   return `${head}<div class="card">${card}</div>${guessBlock}${mineBlock}
-    <div class="card"><p class="tag">Players this round</p>${status}</div>${log}`;
+    <div class="card"><p class="tag">Players this round</p>${status}</div>${log}${giveUp}`;
 }
 
 function renderOver(s){
@@ -262,12 +278,20 @@ function allBlock(s){
 
 /* ---------- actions ---------- */
 
+// Once the question or guess box loses focus, apply any redraw that was held back.
+document.addEventListener("focusout", e => {
+  if ((e.target.id === "qText" || e.target.id === "gText") && pendingRender){
+    setTimeout(() => { if (pendingRender) render(); }, 150);
+  }
+}, true);
+
 // Pressing Enter in the question or guess box submits it, the same as tapping the button.
 document.addEventListener("keydown", async e => {
   if (e.key !== "Enter") return;
   const act = e.target.id === "qText" ? "ask" : (e.target.id === "gText" ? "guess" : null);
   if (!act) return;
   e.preventDefault();
+  e.target.blur();
   try {
     await handle(act);
   } catch (err){
@@ -279,6 +303,7 @@ document.addEventListener("keydown", async e => {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]");
   if (!b || b.disabled) return;
+  if (b.dataset.act === "ask" || b.dataset.act === "guess") document.activeElement?.blur?.();
   try {
     await handle(b.dataset.act, b);
   } catch (err){
@@ -319,6 +344,13 @@ async function handle(act, b){
       if (!question) return say("Type your question first.");
       const d = await call("ask", { code: G.code, pid: me, token, question });
       say(d.answer === "yes" ? "Answer: Yes" : "Answer: No");
+      return;
+    }
+    case "giveup": {
+      if (!confirm("Give up? You will be shown the object and leave the game. The others keep playing.")) return;
+      const d = await call("giveup", { code: G.code, pid: me, token });
+      myReveal = d.reveal;
+      localStorage.setItem("ffgo:" + G.code, JSON.stringify({ me, token, reveal: myReveal }));
       return;
     }
     case "open-guess": {
