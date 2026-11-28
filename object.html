@@ -203,7 +203,14 @@ function renderPlay(s){
   } else if (!player || !player.claimed){
     card = `<p class="muted center">You are watching this game.</p>`;
   } else if (player.stage === "asking"){
-    card = `<p class="big">Ask your question</p>
+    // After a wrong guess, tell the guesser and offer them the next question.
+    const mine = s.guesses.filter(g => g.pid === me);
+    const last = mine[mine.length - 1];
+    const verdict = last && !last.correct && last.round === player.round - 1
+      ? `<p class="big">Incorrect</p>
+        <p class="muted center">"${esc(last.text)}" is not the object. You can ask another question.</p>`
+      : "";
+    card = `${verdict}<p class="big">Ask your question</p>
       <p class="muted center">Only you will see the answer.</p>
       <label for="qText">Ask a question that can be answered yes or no</label>
       <input id="qText" data-keep autocomplete="off" maxlength="200">
@@ -246,10 +253,10 @@ function renderOver(s){
 // Shows only this player's history: each round's question and answer, and their own guess (if any).
 function myHistoryBlock(s){
   const myGuesses = s.guesses.filter(g => g.pid === me);
-  const rounds = [...new Set([...G.mine.map(m => m.round), ...myGuesses.map(g => g.round)])].sort((a, b) => a - b);
+  const rounds = [...new Set([...G.mine.map(m => m.round), ...myGuesses.map(g => g.round)])].sort((a, b) => b - a);
   if (!me || !rounds.length) return "";
   const items = rounds.map(r => {
-    const qs = G.mine.filter(m => m.round === r).map(m =>
+    const qs = G.mine.filter(m => m.round === r).reverse().map(m =>
       `<li>"${esc(m.question)}" → <strong>${m.answer === "yes" ? "Yes" : "No"}</strong></li>`).join("");
     const g = myGuesses.find(x => x.round === r);
     const guessLine = g ? `Your guess: "${esc(g.text)}"` : "No guess this round";
@@ -262,7 +269,7 @@ function myHistoryBlock(s){
 function allBlock(s){
   const list = s.all || [];
   if (!list.length) return "";
-  return `<div class="card"><p class="tag">All questions and answers</p><ul class="plist">${list.map(m =>
+  return `<div class="card"><p class="tag">All questions and answers</p><ul class="plist">${[...list].reverse().map(m =>
     `<li>Round ${m.round} · ${esc(pname(s, m.player_id))}: "${esc(m.question)}" → <strong>${m.answer === "yes" ? "Yes" : "No"}</strong></li>`).join("")}</ul></div>`;
 }
 
@@ -356,7 +363,7 @@ async function handle(act, b){
       if (!text) return say("Type a guess, or tap Next question.");
       await call("guess", { code: G.code, pid: me, token, text });
       guessOpen = false;
-      say("Guess recorded. If it was right, the game is over.");
+      say("Guess recorded.");
       return;
     }
     case "pass": {
