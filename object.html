@@ -40,7 +40,7 @@ ul.plist li{padding:8px 0;border-bottom:1px solid #eee;font-size:16px;word-wrap:
 <script src="config.js"></script>
 <script>
 // Game logic runs on the server (Supabase function "object-game"). The object is never sent to this page.
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.8.0";
 const APP_BUILD = "2026-11-28";
 document.getElementById("version").textContent = "Guess the Object v" + APP_VERSION + " · build " + APP_BUILD;
 
@@ -132,7 +132,7 @@ function render(){
 function renderHome(){
   return `
     <h1>Guess the Object</h1>
-    <p class="muted">The game thinks of an object. Each round, every player asks a yes-or-no question, and only they see the answer. After asking, each player can guess or move to the next question. When everyone has finished, the first correct guess wins. If no one is right, the next round begins.</p>
+    <p class="muted">The game thinks of an object. Each player asks yes-or-no questions at their own pace, and only they see the answers. After each question, guess the object or move on to your next question. The first correct guess wins the game.</p>
     <div class="card">
       <h2>Start a game</h2>
       <label for="names">Player names, one per line (2 to 12)</label>
@@ -183,11 +183,6 @@ function renderLobby(s){
 }
 
 function renderPlay(s){
-  const n = s.players.filter(p => p.claimed).length;
-  const askedNow = s.asked.length;
-  const respondedNow = s.responded.length;
-  const head = `<p class="tag">Round ${s.round}</p>`;
-
   // Public log: who has asked, who has answered, and what happened each round.
   const log = s.log.length
     ? `<div class="card"><p class="tag">Game log</p><ul class="plist">${s.log.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>`
@@ -196,7 +191,10 @@ function renderPlay(s){
   // This player's own questions, answers and guesses, round by round.
   const mineBlock = myHistoryBlock(s);
 
+  // Each player has their own round and stage. Nobody waits for anyone else.
   const player = s.players.find(p => p.id === me);
+  const head = player && player.claimed && !player.left
+    ? `<p class="tag">Your round ${player.round}</p>` : "";
   let card = "";
   if (player && player.left){
     card = `<p class="big">You gave up</p>
@@ -204,16 +202,16 @@ function renderPlay(s){
       <p class="muted center">The others are still playing.</p>`;
   } else if (!player || !player.claimed){
     card = `<p class="muted center">You are watching this game.</p>`;
-  } else if (!s.asked.includes(me)){
+  } else if (player.stage === "asking"){
     card = `<p class="big">Ask your question</p>
       <p class="muted center">Only you will see the answer.</p>
       <label for="qText">Ask a question that can be answered yes or no</label>
       <input id="qText" data-keep autocomplete="off" maxlength="200">
       <button data-act="ask">Ask</button>`;
-  } else if (!s.responded.includes(me)){
+  } else {
     if (!guessOpen){
       card = `<p class="big">Your turn</p>
-        <p class="muted center">Do you want to guess the object, or move on to the next question? The round ends when everyone has finished.</p>
+        <p class="muted center">Guess the object, or move on to your next question. You don't wait for anyone.</p>
         <button data-act="open-guess">Guess the object</button>
         <button class="secondary" data-act="pass">Next question</button>`;
     } else {
@@ -222,26 +220,18 @@ function renderPlay(s){
         <input id="gText" data-keep autocomplete="off" maxlength="100" autofocus>
         <div class="row"><button data-act="guess">Submit guess</button><button class="secondary" data-act="cancel-guess">Back</button></div>`;
     }
-  } else {
-    card = `<p class="muted center">Your choice is in. Waiting for others to finish (${respondedNow} of ${n}).</p>`;
   }
 
-  const guesses = s.guesses.filter(g => g.round === s.round);
-  const guessBlock = guesses.length
-    ? `<div class="card"><p class="tag">Your guesses this round (others' guesses appear when the round ends)</p><ul class="plist">${guesses.map(g =>
-        `<li>${esc(pname(s, g.pid))}: "${esc(g.text)}"</li>`).join("")}</ul></div>`
-    : "";
-
+  // Shows each player's round and whether they have left. Questions and guesses stay private.
   const status = s.players.filter(p => p.claimed).map(p => {
-    const a = s.asked.includes(p.id) ? "asked" : "not asked yet";
-    const g = s.asked.includes(p.id) ? (s.responded.includes(p.id) ? " · done" : " · guessing") : "";
-    return `<span class="chip">${esc(p.name)}: ${a}${g}</span>`;
+    const where = p.left ? "gave up" : `round ${p.round}`;
+    return `<span class="chip">${esc(p.name)}: ${where}</span>`;
   }).join("");
 
   const giveUp = player && player.claimed && !player.left
     ? `<button class="ghost" data-act="giveup">Give up and see the object</button>` : "";
-  return `${head}<div class="card">${card}</div>${guessBlock}${mineBlock}
-    <div class="card"><p class="tag">Players this round</p>${status}</div>${log}${giveUp}`;
+  return `${head}<div class="card">${card}</div>${mineBlock}
+    <div class="card"><p class="tag">Where everyone is</p>${status}</div>${log}${giveUp}`;
 }
 
 function renderOver(s){
@@ -363,10 +353,10 @@ async function handle(act, b){
     }
     case "guess": {
       const text = $("gText").value.trim();
-      if (!text) return say("Type a guess, or tap Pass.");
+      if (!text) return say("Type a guess, or tap Next question.");
       await call("guess", { code: G.code, pid: me, token, text });
       guessOpen = false;
-      say("Guess recorded. Results show when everyone has finished.");
+      say("Guess recorded. If it was right, the game is over.");
       return;
     }
     case "pass": {
